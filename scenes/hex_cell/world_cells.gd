@@ -8,9 +8,12 @@ extends Node3D
 signal world_generated(center: Vector3, bounds: AABB)
 signal threat_treatment_requested(cell: HexCell)
 signal level_up_confirmation_requested(cell: HexCell)
+signal purchase_confirmation_requested(cell: HexCell, life_cost: int, available_life: int)
+signal purchase_confirmation_closed
 
 const LEVEL_PROGRESS_VIEWPORT_SCENE: PackedScene = preload("res://scenes/hex_cell/level_progress_viewport.tscn")
 const LEVEL_PROGRESS_VIEWPORT_POOL_SIZE: int = 10
+const STARTING_EXPLORED_TILE_COUNT: int = 7
 
 @export_group("World Generation")
 @export_range(1, 1000, 1) var height: int = 40
@@ -75,10 +78,12 @@ var cells: Dictionary[Vector2i, HexCell] = {}
 var is_generated: bool = false
 var generated_tree_count: int = 0
 var explored_cell_count: int = 0
+var purchased_tile_count: int = 0
 var life: int = 0
 var water: int = 0
 var science: int = 0
 var _map_interaction_locked: bool = false
+var _pending_purchase_cell: HexCell
 
 var _tree_generation_seed: int = 0
 
@@ -107,7 +112,7 @@ func _process(delta: float) -> void:
 
 	if is_generated:
 		_sync_threat_config()
-		_threat_manager.tick(delta, cells)
+		_threat_manager.tick(delta, cells, purchased_tile_count)
 
 
 func _sync_culler_config() -> void:
@@ -144,9 +149,12 @@ func update_level_progress_viewport(viewport: SubViewport) -> void:
 
 
 func generate_world() -> void:
+	if _pending_purchase_cell != null:
+		cancel_tile_purchase()
 	is_generated = false
 	generated_tree_count = 0
 	explored_cell_count = 0
+	purchased_tile_count = 0
 	life = 0
 	water = 0
 	science = 0
@@ -266,14 +274,61 @@ func spend_resources(life_amount: int, water_amount: int) -> bool:
 
 func attempt_threat_cure_all(
 	cell: HexCell,
-	life_amount: int,
-	water_amount: int
+	risk: ThreatManager.CureRisk
 ) -> ThreatManager.CureResult:
-	return _threat_manager.attempt_cure_all(cell, life_amount, water_amount)
+	return _threat_manager.attempt_cure_all(cell, risk)
 
 
 func set_map_interaction_locked(is_locked: bool) -> void:
 	_map_interaction_locked = is_locked
+
+
+func request_tile_purchase(cell: HexCell) -> void:
+	if (
+		not is_generated
+		or _map_interaction_locked
+		or not is_instance_valid(cell)
+		or cell.world_cells != self
+		or cell.is_explored
+		or not cell.is_frontier
+	):
+		return
+
+	_pending_purchase_cell = cell
+	_map_interaction_locked = true
+	purchase_confirmation_requested.emit(cell, 2 * cell.current_level, life)
+
+
+func confirm_tile_purchase() -> bool:
+	if (
+		not is_instance_valid(_pending_purchase_cell)
+		or not is_generated
+		or _pending_purchase_cell.world_cells != self
+		or _pending_purchase_cell.is_explored
+		or not _pending_purchase_cell.is_frontier
+	):
+		cancel_tile_purchase()
+		return false
+
+	var cell := _pending_purchase_cell
+	var life_cost := 2 * cell.current_level
+	if not spend_life(life_cost):
+		return false
+
+	_pending_purchase_cell = null
+	_map_interaction_locked = false
+	purchase_confirmation_closed.emit()
+	_purchase_tile(cell)
+	return true
+
+
+func cancel_tile_purchase() -> void:
+	if _pending_purchase_cell == null:
+		return
+
+	_pending_purchase_cell = null
+	_map_interaction_locked = false
+	purchase_confirmation_closed.emit()
 
 
 func rebuild_tree_batches(animated_cell: HexCell = null, animated_from_count: int = -1) -> void:
@@ -314,9 +369,36 @@ func _initialize_exploration() -> void:
 			center_cell.populate_cell()
 			starting_cell = center_cell
 
-	starting_cell.is_explored = true
-	explored_cell_count = 1
-	_reveal_cell_frontier(starting_cell)
+	var starting_tiles: Array[HexCell] = [starting_cell]
+	for neighbor: HexCell in starting_cell.neigboring_cells.values():
+		if neighbor == null:
+			continue
+		starting_tiles.append(neighbor)
+		if starting_tiles.size() >= STARTING_EXPLORED_TILE_COUNT:
+			break
+
+	var has_starting_water: bool = false
+	for tile: HexCell in starting_tiles:
+		tile.is_explored = true
+		tile.is_frontier = false
+		if tile.cell_type == "water" or tile.cell_type == "river":
+			has_starting_water = true
+
+	if not has_starting_water and starting_tiles.size() > 1:
+		var water_tile: HexCell = starting_tiles[1]
+		water_tile.cell_type = "water"
+		water_tile.populate_cell()
+
+	explored_cell_count = starting_tiles.size()
+	for tile: HexCell in starting_tiles:
+		_reveal_cell_frontier(tile)
+
+	if starting_tiles.size() < STARTING_EXPLORED_TILE_COUNT:
+		push_warning(
+			"World has only %d tiles available for the starting area; %d were requested."
+			% [starting_tiles.size(), STARTING_EXPLORED_TILE_COUNT]
+		)
+
 	for cell: HexCell in cells.values():
 		_culler.set_cell_visible(cell, true)
 
@@ -348,20 +430,7 @@ func handle_cell_click(cell: HexCell, button_index: MouseButton) -> void:
 
 	if button_index == MOUSE_BUTTON_LEFT:
 		if not cell.is_explored:
-			if not cell.is_frontier:
-				return
-			var life_cost := 2 * cell.current_level
-			if not spend_life(life_cost):
-				return
-
-			cell.is_frontier = false
-			cell.is_explored = true
-			explored_cell_count += 1
-			_reveal_cell_frontier(cell)
-			_tree_scatter.generate(cells, generated_tree_count)
-			_river_mesh_builder.update_exploration_visibility()
-			cell.pulse()
-			_culler.force_update(cells, _tree_scatter.get_chunks())
+			request_tile_purchase(cell)
 			return
 
 		if not cell.active_threats.is_empty():
@@ -386,6 +455,21 @@ func handle_cell_click(cell: HexCell, button_index: MouseButton) -> void:
 	):
 		cell.pulse()
 		level_up_confirmation_requested.emit(cell)
+
+
+func _purchase_tile(cell: HexCell) -> void:
+	cell.is_frontier = false
+	cell.is_explored = true
+	explored_cell_count += 1
+	purchased_tile_count += 1
+	_reveal_cell_frontier(cell)
+	_tree_scatter.generate(cells, generated_tree_count)
+	_river_mesh_builder.update_exploration_visibility()
+	cell.pulse()
+	_culler.force_update(cells, _tree_scatter.get_chunks())
+	if purchased_tile_count == ThreatManager.MIN_PURCHASED_TILES_FOR_THREATS:
+		_sync_threat_config()
+		_threat_manager.spawn_immediate_threat(cells, cell)
 
 
 func _generate_rivers() -> void:

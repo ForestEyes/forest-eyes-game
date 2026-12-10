@@ -4,11 +4,11 @@
 
 [node name="ThreatTreatmentPanel" type="Control" unique_id=1905670808]
 z_index = 100
-custom_minimum_size = Vector2(420, 320)
+custom_minimum_size = Vector2(460, 360)
 layout_mode = 3
 anchors_preset = 0
-offset_right = 420.0
-offset_bottom = 320.0
+offset_right = 460.0
+offset_bottom = 360.0
 script = ExtResource("1_panel")
 
 [node name="SubViewportContainer" type="SubViewportContainer" parent="." unique_id=2045735724]
@@ -22,7 +22,7 @@ stretch = true
 
 [node name="SubViewport" type="SubViewport" parent="SubViewportContainer" unique_id=600192224]
 handle_input_locally = false
-size = Vector2i(420, 320)
+size = Vector2i(460, 360)
 render_target_update_mode = 4
 
 [node name="Panel" type="PanelContainer" parent="SubViewportContainer/SubViewport" unique_id=188625993]
@@ -63,38 +63,24 @@ layout_mode = 2
 text = "Disponível: 0 vida | 0 água"
 horizontal_alignment = 1
 
-[node name="LifeRow" type="HBoxContainer" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=452511893]
+[node name="RiskOptions" type="VBoxContainer" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=452511893]
 layout_mode = 2
-size_flags_horizontal = 4
+theme_override_constants/separation = 4
 
-[node name="LifeLabel" type="Label" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/LifeRow" unique_id=2131094548]
+[node name="LowRiskButton" type="Button" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/RiskOptions" unique_id=537578462]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
-size_flags_horizontal = 3
-text = "Vida"
+text = "Risco baixo (90%)"
 
-[node name="LifeSelector" type="SpinBox" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/LifeRow" unique_id=537578462]
+[node name="MediumRiskButton" type="Button" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/RiskOptions" unique_id=912497399]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
-size_flags_horizontal = 3
-max_value = 0.0
+text = "Risco médio (60%)"
 
-[node name="WaterRow" type="HBoxContainer" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=912497399]
+[node name="HighRiskButton" type="Button" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/RiskOptions" unique_id=1740250002]
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
-size_flags_horizontal = 4
-
-[node name="WaterLabel" type="Label" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/WaterRow" unique_id=1740250002]
-layout_mode = 2
-size_flags_horizontal = 3
-text = "Água"
-
-[node name="WaterSelector" type="SpinBox" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/WaterRow" unique_id=1586184350]
-layout_mode = 2
-size_flags_horizontal = 3
-max_value = 0.0
-
-[node name="ChanceLabel" type="Label" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=634256441]
-layout_mode = 2
-text = "Chance de cura: 0%"
-horizontal_alignment = 1
+text = "Risco alto (30%)"
 
 [node name="LevelUpCostLabel" type="Label" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=1108932430]
 layout_mode = 2
@@ -109,10 +95,6 @@ horizontal_alignment = 1
 [node name="ButtonRow" type="HBoxContainer" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer" unique_id=1926376460]
 layout_mode = 2
 alignment = 1
-
-[node name="CureButton" type="Button" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/ButtonRow" unique_id=1134020876]
-layout_mode = 2
-text = "Restaurar"
 
 [node name="LevelUpButton" type="Button" parent="SubViewportContainer/SubViewport/Panel/MarginContainer/VBoxContainer/ButtonRow" unique_id=604368160]
 layout_mode = 2

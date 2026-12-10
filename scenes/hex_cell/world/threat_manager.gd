@@ -2,8 +2,9 @@ class_name ThreatManager
 extends RefCounted
 
 enum CureResult { FAILED, RESOLVED, INSUFFICIENT_RESOURCES, INVALID_REQUEST }
+enum CureRisk { LOW, MEDIUM, HIGH }
 
-const MIN_EXPLORED_TILES_FOR_THREATS: int = 15
+const MIN_PURCHASED_TILES_FOR_THREATS: int = 16
 
 ## Spawns threats on explored forest cells and resolves their cure attempts
 ## and failure consequences.
@@ -43,65 +44,40 @@ static func get_cure_resource_weights(threat: StringName) -> Vector2i:
 	return Vector2i.ZERO
 
 
-static func calculate_cure_chance(threat: StringName, level: int, life_amount: int, water_amount: int) -> float:
-	var weights := get_cure_resource_weights(threat)
-	if weights == Vector2i.ZERO:
-		return 0.0
+static func get_risk_success_chance(risk: CureRisk) -> float:
+	match risk:
+		CureRisk.LOW:
+			return 0.9
+		CureRisk.MEDIUM:
+			return 0.6
+		CureRisk.HIGH:
+			return 0.3
+	return 0.0
 
-	var target_score: int = maxi(1, level) * maxi(weights.x, weights.y)
-	var resource_score: int = maxi(0, life_amount) * weights.x + maxi(0, water_amount) * weights.y
-	return clampf(float(resource_score) / float(target_score), 0.0, 1.0)
 
-
-static func calculate_combined_cure_chance(
+static func get_risk_resource_cost(
 	threats: Array[StringName],
 	level: int,
-	life_amount: int,
-	water_amount: int
-) -> float:
-	var combined_chance := 0.0
-	for threat: StringName in threats:
-		combined_chance += calculate_cure_chance(threat, level, life_amount, water_amount)
-	return clampf(combined_chance, 0.0, 1.0)
-
-
-static func get_default_cure_allocation(
-	threats: Array[StringName],
-	level: int,
-	available_life: int,
-	available_water: int
+	risk: CureRisk
 ) -> Vector2i:
+	var base_cost := Vector2i.ZERO
 	var effective_level: int = maxi(1, level)
-	var life_efficiency := 0.0
-	var water_efficiency := 0.0
 	for threat: StringName in threats:
 		var weights := get_cure_resource_weights(threat)
-		if weights == Vector2i.ZERO:
-			continue
-		var target_score: int = effective_level * maxi(weights.x, weights.y)
-		life_efficiency += float(weights.x) / float(target_score)
-		water_efficiency += float(weights.y) / float(target_score)
+		base_cost += weights * effective_level
 
-	var life_required: int = ceili(1.0 / life_efficiency) if life_efficiency > 0.0 else 0
-	var water_required: int = ceili(1.0 / water_efficiency) if water_efficiency > 0.0 else 0
-	var life_can_guarantee: bool = life_required > 0 and available_life >= life_required
-	var water_can_guarantee: bool = water_required > 0 and available_water >= water_required
-	if life_can_guarantee and (life_efficiency >= water_efficiency or not water_can_guarantee):
-		return Vector2i(life_required, 0)
-	if water_can_guarantee:
-		return Vector2i(0, water_required)
-	if life_efficiency >= water_efficiency and life_efficiency > 0.0:
-		if available_life > 0:
-			return Vector2i(mini(life_required, available_life), 0)
-		return Vector2i(0, mini(water_required, maxi(0, available_water)))
-	if water_efficiency > 0.0:
-		if available_water > 0:
-			return Vector2i(0, mini(water_required, available_water))
-		return Vector2i(mini(life_required, maxi(0, available_life)), 0)
-	return Vector2i.ZERO
+	var cost_multiplier: int = 0
+	match risk:
+		CureRisk.LOW:
+			cost_multiplier = 3
+		CureRisk.MEDIUM:
+			cost_multiplier = 2
+		CureRisk.HIGH:
+			cost_multiplier = 1
+	return base_cost * cost_multiplier
 
 
-func attempt_cure_all(cell: HexCell, life_amount: int, water_amount: int) -> CureResult:
+func attempt_cure_all(cell: HexCell, risk: CureRisk) -> CureResult:
 	if (
 		not is_instance_valid(cell)
 		or not cell.is_explored
@@ -109,7 +85,8 @@ func attempt_cure_all(cell: HexCell, life_amount: int, water_amount: int) -> Cur
 		or cell.active_threats.is_empty()
 	):
 		return CureResult.INVALID_REQUEST
-	if life_amount < 0 or water_amount < 0:
+	var chance := get_risk_success_chance(risk)
+	if chance <= 0.0:
 		return CureResult.INVALID_REQUEST
 	var active_threats: Array[StringName] = []
 	for threat: StringName in HexCell.THREAT_TYPES:
@@ -117,21 +94,21 @@ func attempt_cure_all(cell: HexCell, life_amount: int, water_amount: int) -> Cur
 			active_threats.append(threat)
 	if active_threats.is_empty():
 		return CureResult.INVALID_REQUEST
-	if _world.life < life_amount or _world.water < water_amount:
+	var cost := get_risk_resource_cost(active_threats, cell.current_level, risk)
+	if _world.life < cost.x or _world.water < cost.y:
 		return CureResult.INSUFFICIENT_RESOURCES
-	if not _world.spend_resources(life_amount, water_amount):
+	if not _world.spend_resources(cost.x, cost.y):
 		return CureResult.INSUFFICIENT_RESOURCES
 
-	var chance := calculate_combined_cure_chance(active_threats, cell.current_level, life_amount, water_amount)
-	if chance >= 1.0 or _rng.randf() < chance:
+	if _rng.randf() < chance:
 		cell.clear_threats()
 		return CureResult.RESOLVED
 	_apply_failed_cure_effects(cell, active_threats)
 	return CureResult.FAILED
 
 
-func tick(delta: float, cells: Dictionary) -> void:
-	if _world.explored_cell_count < MIN_EXPLORED_TILES_FOR_THREATS:
+func tick(delta: float, cells: Dictionary, purchased_tile_count: int) -> void:
+	if purchased_tile_count < MIN_PURCHASED_TILES_FOR_THREATS:
 		return
 
 	_spawn_timer += delta
@@ -139,6 +116,27 @@ func tick(delta: float, cells: Dictionary) -> void:
 		_spawn_timer = 0.0
 		_next_spawn_interval = _get_random_spawn_interval()
 		_spawn_threat_wave(cells)
+
+
+func spawn_immediate_threat(cells: Dictionary, preferred_cell: HexCell = null) -> bool:
+	if allowed_threat_types == 0:
+		return false
+
+	var candidates: Array[HexCell] = []
+	for cell: HexCell in cells.values():
+		if cell.cell_type == "forest" and cell.is_explored:
+			candidates.append(cell)
+	if candidates.is_empty():
+		return false
+
+	var target_cell := preferred_cell
+	if (
+		not is_instance_valid(target_cell)
+		or target_cell.cell_type != "forest"
+		or not target_cell.is_explored
+	):
+		target_cell = candidates[_rng.randi_range(0, candidates.size() - 1)]
+	return _apply_random_threat(target_cell)
 
 
 func _apply_failed_cure_effects(cell: HexCell, threats: Array[StringName]) -> void:
@@ -178,20 +176,20 @@ func _get_random_spawn_interval() -> float:
 	return _rng.randf_range(spawn_min_interval, spawn_max_interval)
 
 
-func _apply_random_threat(cell: HexCell) -> void:
+func _apply_random_threat(cell: HexCell) -> bool:
 	var available_threats: Array[StringName] = []
 	for threat_index in range(HexCell.THREAT_TYPES.size()):
 		if (allowed_threat_types & (1 << threat_index)) != 0:
 			available_threats.append(HexCell.THREAT_TYPES[threat_index])
 	if available_threats.is_empty():
-		return
+		return false
 
 	var threat: StringName = available_threats[_rng.randi_range(0, available_threats.size() - 1)]
-	_apply_threat(cell, threat)
+	return _apply_threat(cell, threat)
 
 
-func _apply_threat(cell: HexCell, threat: StringName) -> void:
-	cell.add_threat(threat)
+func _apply_threat(cell: HexCell, threat: StringName) -> bool:
+	return cell.add_threat(threat)
 
 
 func _spread_contamination(source_cell: HexCell) -> void:
